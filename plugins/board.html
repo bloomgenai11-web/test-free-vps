@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server running</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#0c0d0b; --fg:#e7e5df; --dim:#8b897f; --line:#24251f; --bar:#2a2b26; --fill:#e7e5df; --ok:#c6f25a; --bad:#e15a45; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); }
+  body { min-height: 100vh; font-family: "IBM Plex Sans", sans-serif; padding: 40px 24px 64px; }
+  main { max-width: 880px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; font-family: "IBM Plex Mono", monospace; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+  .lamp { display: inline-flex; align-items: center; gap: 8px; color: var(--ok); }
+  .lamp i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); display: block; }
+  body.down .lamp { color: var(--bad); }
+  body.down .lamp i { background: var(--bad); }
+  h1 { font-weight: 500; font-size: clamp(40px, 6vw, 56px); letter-spacing: -0.04em; margin: 28px 0 8px; }
+  .lead { margin: 0; color: var(--dim); max-width: 36rem; line-height: 1.5; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 28px; }
+  .card { border-top: 1px solid var(--line); padding-top: 12px; }
+  .card span { display: block; color: var(--dim); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 8px; }
+  .card strong { font-weight: 500; font-size: 22px; letter-spacing: -0.03em; word-break: break-word; }
+  h2 { margin: 40px 0 14px; font-size: 12px; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+  .meter { display: grid; grid-template-columns: 52px 1fr 42px; gap: 10px; align-items: center; margin: 7px 0; font-family: "IBM Plex Mono", monospace; font-size: 12px; color: var(--dim); }
+  .meter b { display: block; height: 6px; background: var(--bar); border-radius: 99px; overflow: hidden; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--fill); }
+  .meta { display: flex; gap: 22px; flex-wrap: wrap; margin: 14px 0 6px; color: var(--dim); font-family: "IBM Plex Mono", monospace; font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font-family: "IBM Plex Mono", monospace; font-size: 13px; }
+  th { text-align: left; color: var(--dim); font-weight: 400; padding: 0 0 8px; }
+  td { padding: 8px 12px 8px 0; border-top: 1px solid var(--line); }
+  .right { text-align: right; }
+  .log p { margin: 0; padding: 11px 0; border-top: 1px solid var(--line); font-family: "IBM Plex Mono", monospace; font-size: 13px; color: var(--dim); }
+  .log p.last { color: var(--fg); }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body class="down">
+<main>
+  <header>
+    <div class="lamp"><i></i><b id="status">waiting</b></div>
+    <div id="clock">--:--:--</div>
+  </header>
+  <h1 id="title">Waiting</h1>
+  <p class="lead" id="lead">This page updates itself.</p>
+  <section class="grid">
+    <div class="card"><span>Checks</span><strong id="checks">0</strong></div>
+    <div class="card"><span>Since</span><strong id="since">—</strong></div>
+    <div class="card"><span>Computer</span><strong id="machine">—</strong></div>
+    <div class="card"><span>Moved</span><strong id="moved">0</strong></div>
+  </section>
+  <h2>htop</h2>
+  <div id="cores"></div>
+  <div class="meta" id="meta">Waiting for a reading.</div>
+  <table>
+    <thead><tr><th>PID</th><th class="right">CPU</th><th class="right">MEM</th><th>Command</th></tr></thead>
+    <tbody id="procs"></tbody>
+  </table>
+  <h2>Work log</h2>
+  <div class="log" id="log"><p>Waiting for the first check.</p></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+function stamp(iso) {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('en-GB', { hour12: false }) + ' UTC';
+}
+function age(iso) {
+  if (!iso) return '—';
+  const s = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0) return h + 'h ' + m + 'm';
+  if (m > 0) return m + 'm';
+  return s + 's';
+}
+function gb(mb) { return (Number(mb || 0) / 1024).toFixed(1); }
+function meter(name, value) {
+  const row = document.createElement('div');
+  row.className = 'meter';
+  const a = document.createElement('span');
+  const b = document.createElement('b');
+  const i = document.createElement('i');
+  const c = document.createElement('span');
+  a.textContent = name;
+  i.style.width = Math.max(0, Math.min(100, value)) + '%';
+  b.appendChild(i);
+  c.textContent = value + '%';
+  row.append(a, b, c);
+  return row;
+}
+async function load() {
+  $('clock').textContent = new Date().toLocaleTimeString('en-GB', { hour12: false });
+  let board = null, health = null;
+  try { const r = await fetch('/files/status.json', { cache: 'no-store' }); if (r.ok) board = await r.json(); } catch (_) {}
+  try { const r = await fetch('/api/health', { cache: 'no-store' }); if (r.ok) health = await r.json(); } catch (_) {}
+  const ageMs = board && board.last ? Date.now() - new Date(board.last).getTime() : 1e12;
+  const up = !!(health && health.ok && ageMs < 20000);
+  document.body.className = up ? '' : 'down';
+  $('status').textContent = up ? 'running' : 'down';
+  $('title').textContent = up ? 'Server running' : 'Server down';
+  $('lead').textContent = up
+    ? 'It keeps working on its own. When this computer is replaced, the count continues.'
+    : 'No new check has arrived.';
+  $('checks').textContent = board ? String(board.hit || 0) : '0';
+  $('since').textContent = board ? age(board.since) : '—';
+  $('machine').textContent = (health && health.machine) || (board && board.machine) || '—';
+  $('moved').textContent = board ? String(board.moved || 0) : '0';
+
+  const h = (board && board.htop) || {};
+  const cores = $('cores');
+  cores.replaceChildren();
+  (h.cores || []).forEach((n, i) => cores.appendChild(meter('cpu' + (i + 1), n)));
+  if (h.ramTotal) cores.appendChild(meter('mem', Math.round((h.ramUsed / h.ramTotal) * 100)));
+  $('meta').textContent = h.load
+    ? 'load ' + h.load.join('  ') + '   ·   mem ' + gb(h.ramUsed) + ' / ' + gb(h.ramTotal) + ' GB'
+    : 'Waiting for a reading.';
+  const body = $('procs');
+  body.replaceChildren();
+  (h.processes || []).forEach((item) => {
+    const tr = document.createElement('tr');
+    [item.pid, item.cpu + '%', item.mem + '%', item.name].forEach((text, i) => {
+      const td = document.createElement('td');
+      if (i === 1 || i === 2) td.className = 'right';
+      td.textContent = text;
+      tr.appendChild(td);
+    });
+    body.appendChild(tr);
+  });
+
+  const log = $('log');
+  const lines = (board && board.lines) || [];
+  log.replaceChildren();
+  if (!lines.length) {
+    const p = document.createElement('p');
+    p.textContent = 'Waiting for the first check.';
+    log.appendChild(p);
+    return;
+  }
+  lines.forEach((item, i) => {
+    const p = document.createElement('p');
+    if (i === lines.length - 1) p.classList.add('last');
+    const result = item.ok ? 'reached the internet in ' + item.ms + ' ms' : 'could not reach the internet';
+    p.textContent = stamp(item.time) + '  —  check ' + item.hit + '  ' + result;
+    log.appendChild(p);
+  });
+}
+load();
+setInterval(load, 2000);
+</script>
+</body>
+</html>
