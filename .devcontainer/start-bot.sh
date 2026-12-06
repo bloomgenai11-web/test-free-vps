@@ -51,8 +51,8 @@ has_key() {
 [[ -f plugin_load.js ]] && ok plugin_load.js || bad "plugin_load.js"
 command -v node >/dev/null && ok "node $(node -v)" || bad node
 
-SCRIPT_REL="${SCRIPT_PATH:-plugins/aktif.js}"
-if [[ "$SCRIPT_REL" == "plugins/aktif.js" && -f .env ]]; then
+SCRIPT_REL="${SCRIPT_PATH:-plugins/active.js}"
+if [[ "$SCRIPT_REL" == "plugins/active.js" && -f .env ]]; then
   line=$(grep -E '^[[:space:]]*SCRIPT_PATH=' .env | tail -1 || true)
   if [[ -n "$line" ]]; then
     SCRIPT_REL="${line#*=}"
