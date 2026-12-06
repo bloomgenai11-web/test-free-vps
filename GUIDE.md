@@ -26,13 +26,13 @@ SHIFTS_PER_PAT = 24
 
 Open the worker address. It must say `spawn worker ok`. That address, with nothing after it, is `WATCHDOG_URL`. Do not add `/live` or `/spawn` to it.
 
-7. In the repository, copy `.env.example` to `.env`. Fill in the Redis URL, the Redis token, `CODESPACE_TARGET_REPO`, `QSTASH_TOKEN`, and `WATCHDOG_URL`. If QStash gave you its own URL, also set `QSTASH_URL`. Leave `SCRIPT_PATH` as `./plugins/aktif.js`. Leave `SHIFTS_PER_PAT` at `24`. Commit `.env`. Push. Do not create a Codespace before this push.
+7. In the repository, copy `.env.example` to `.env`. Fill in the Redis URL, the Redis token, `CODESPACE_TARGET_REPO`, `QSTASH_TOKEN`, and `WATCHDOG_URL`. If QStash gave you its own URL, also set `QSTASH_URL`. Leave `SCRIPT_PATH` as `./plugins/active.js`. Leave `SHIFTS_PER_PAT` at `24`. Commit `.env`. Push. Do not create a Codespace before this push.
 
 Because the repository is public, the Redis token in `.env` is public too. Anyone with that token can read `github_pats`. The PATs themselves stay in Upstash only.
 
 8. Open the Redis Data Browser. Add Data. One key only. The name is `github_pats`. Either a List, one PAT per item, or a String with one PAT per line. Do not put two tokens on the same line. Do not create a second key.
 
-9. For this test, do not edit `plugins/aktif.js`. It checks the internet every few seconds, writes a line, and reads a short htop sample. The count is stored in Redis.
+9. For this test, do not edit `plugins/active.js`. It checks the internet every few seconds, writes a line, and reads a short htop sample. The count is stored in Redis.
 
 10. Log in as an extra account, not the main account. On the public repository, create one Codespace on `main`. Accept the devcontainer. Do not type a command. Wait. Setup can take several minutes. If GitHub says the machine size is not available, stop. This repository asks for 4 CPUs and 16 GB.
 

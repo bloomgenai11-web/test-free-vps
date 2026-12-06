@@ -17,7 +17,7 @@ The page people open is your worker address plus `/live`. That address does not 
 7. Deploy `worker.js` to Cloudflare once. Set these secrets: `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `CODESPACE_TARGET_REPO` as `owner/repo`, and `SHIFTS_PER_PAT` as `24`. Open the worker address. It must say `spawn worker ok`. That address, with nothing after it, is `WATCHDOG_URL`.
 8. Copy `.env.example` to `.env`. Fill in the Redis URL, the Redis token, `CODESPACE_TARGET_REPO`, `QSTASH_TOKEN`, and `WATCHDOG_URL`. Commit `.env`. Push. Do this before you create a Codespace.
 9. In the Redis Data Browser, add one key named `github_pats`. Use a List, one PAT per item, or a String with one PAT per line. One key only.
-10. Do not edit `plugins/aktif.js` for the first test.
+10. Do not edit `plugins/active.js` for the first test.
 11. Log in as an extra account, not the main account. Open the public repository and create one Codespace on `main`. Accept the devcontainer. Do not type a command. Wait.
 12. Open the worker address and add `/live`. If it says the machine has no address yet, wait and open it again.
 

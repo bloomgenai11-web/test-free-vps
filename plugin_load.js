@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 function loadPlugin() {
-  const rel = process.env.SCRIPT_PATH || './plugins/aktif.js';
+  const rel = process.env.SCRIPT_PATH || './plugins/active.js';
   const abs = path.resolve(process.cwd(), rel);
   if (!fs.existsSync(abs)) {
     throw new Error('SCRIPT_PATH was not found: ' + abs);
