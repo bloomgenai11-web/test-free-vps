@@ -132,12 +132,59 @@ async function oncePlugin() {
   }
 }
 
+let bootPat = '';
+let ourUrl = '';
+let handoffArmed = false;
+let leaving = false;
+
+function selfDelete(reason) {
+  if (leaving) return;
+  leaving = true;
+  isRetiring = true;
+  console.log('[HANDOFF] ' + reason);
+  let left = 60;
+  const check = setInterval(async () => {
+    left -= 1;
+    if (activeJobs !== 0 && left > 0) return;
+    clearInterval(check);
+    console.log('[HANDOFF] delete this codespace');
+    try {
+      const name = process.env.CODESPACE_NAME;
+      if (name && bootPat) {
+        const delRes = await fetch(`https://api.github.com/user/codespaces/${name}`, {
+          method: 'DELETE',
+          headers: ghHeaders(bootPat),
+        });
+        console.log('[HANDOFF] self delete HTTP ' + delRes.status);
+      }
+    } catch (e) {
+      console.error('[HANDOFF] self delete: ' + e.message);
+    }
+    process.exit(0);
+  }, 5000);
+}
+
+function armHandoff() {
+  if (handoffArmed) return;
+  handoffArmed = true;
+  setTimeout(runHandoff, SHIFT_DURATION_MS);
+  console.log(`[MACHINE] handoff in ${Math.round(SHIFT_DURATION_MS / 60000)} minutes`);
+  setInterval(async () => {
+    if (leaving || !ourUrl) return;
+    const current = await redis.get('active_gateway_url');
+    if (current && current !== ourUrl) {
+      selfDelete('another machine published the route. This one is closing.');
+    }
+  }, 10000);
+}
+
 async function publishUrl(activeUrl) {
   if (!readyOk) {
     console.log('[SYSTEM] Plugin is not ready. Cloudflare URL held.');
     return;
   }
   thisUrl = activeUrl;
+  ourUrl = activeUrl;
   await redis.set('active_gateway_url', activeUrl);
   await redis.set('machine_plugin', JSON.stringify({
     name: plugin.name,
@@ -150,32 +197,51 @@ async function publishUrl(activeUrl) {
 
 function startTunnel() {
   const cloudflaredPath = path.join(__dirname, 'cloudflared');
-  try {
-    if (!fs.existsSync(cloudflaredPath)) {
-      console.log('[SYSTEM] downloading cloudflared');
-      execSync(
-        `wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O "${cloudflaredPath}" && chmod +x "${cloudflaredPath}"`,
-        { stdio: 'inherit' }
-      );
+  const launch = (attempt) => {
+    try {
+      if (!fs.existsSync(cloudflaredPath)) {
+        console.log('[SYSTEM] downloading cloudflared');
+        execSync(
+          `wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O "${cloudflaredPath}" && chmod +x "${cloudflaredPath}"`,
+          { stdio: 'inherit' }
+        );
+      }
+      const cf = spawn(cloudflaredPath, ['tunnel', '--url', `http://127.0.0.1:${PORT}`]);
+      let urlFound = false;
+      const capture = (buf) => {
+        if (urlFound) return;
+        const match = buf.toString().match(/https:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com/);
+        if (!match) return;
+        urlFound = true;
+        console.log('[SYSTEM] tunnel ' + match[0]);
+        armHandoff();
+        const tryPublish = () => {
+          if (leaving) return;
+          if (!readyOk) {
+            setTimeout(tryPublish, 1000);
+            return;
+          }
+          publishUrl(match[0]).catch((e) => console.error('[SYSTEM] publish', e.message));
+        };
+        tryPublish();
+      };
+      cf.stderr.on('data', capture);
+      cf.on('close', () => {
+        if (urlFound || leaving) return;
+        console.log('[SYSTEM] cloudflared closed before a URL was found');
+        if (attempt < 4) {
+          console.log('[SYSTEM] tunnel retry ' + (attempt + 1));
+          setTimeout(() => launch(attempt + 1), 3000);
+          return;
+        }
+        selfDelete('no public address after retries. This machine will not open another one.');
+      });
+    } catch (err) {
+      console.error('[SYSTEM] cloudflared failed:', err.message);
+      if (!leaving && attempt < 4) setTimeout(() => launch(attempt + 1), 3000);
     }
-    const cf = spawn(cloudflaredPath, ['tunnel', '--url', `http://127.0.0.1:${PORT}`]);
-    let urlFound = false;
-    const capture = (buf) => {
-      if (urlFound) return;
-      const match = buf.toString().match(/https:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com/);
-      if (!match) return;
-      urlFound = true;
-      console.log('[SYSTEM] tunnel ' + match[0]);
-      publishUrl(match[0]).catch((e) => console.error('[SYSTEM] publish', e.message));
-    };
-    cf.stderr.on('data', capture);
-    cf.stdout.on('data', capture);
-    cf.on('close', () => {
-      if (!urlFound) console.log('[SYSTEM] cloudflared closed before a URL was found');
-    });
-  } catch (err) {
-    console.error('[SYSTEM] cloudflared failed:', err.message);
-  }
+  };
+  launch(1);
 }
 
 function splitPatText(text) {
@@ -211,6 +277,11 @@ async function removeOnePat(pat) {
 
 async function runHandoff() {
   console.log('[HANDOFF] shift ended');
+  const live = await redis.get('active_gateway_url');
+  if (ourUrl && live && live !== ourUrl) {
+    selfDelete('route already moved. Not opening another codespace.');
+    return;
+  }
   const repoFullName = (
     process.env.CODESPACE_TARGET_REPO ||
     process.env.GITHUB_REPOSITORY ||
@@ -301,30 +372,10 @@ async function runHandoff() {
   const oldUrl = await redis.get('active_gateway_url');
   const watch = setInterval(async () => {
     const currentUrl = await redis.get('active_gateway_url');
-    if (!currentUrl || currentUrl === oldUrl) return;
-    clearInterval(watch);
-    console.log('[HANDOFF] url moved. New jobs refused.');
-    isRetiring = true;
-    let left = 60;
-    const check = setInterval(async () => {
-      left -= 1;
-      if (activeJobs !== 0 && left > 0) return;
-      clearInterval(check);
-      console.log('[HANDOFF] delete this codespace');
-      try {
-        const name = process.env.CODESPACE_NAME;
-        if (name && myPat) {
-          const delRes = await fetch(`https://api.github.com/user/codespaces/${name}`, {
-            method: 'DELETE',
-            headers: ghHeaders(myPat),
-          });
-          console.log('[HANDOFF] self delete HTTP ' + delRes.status);
-        }
-      } catch (e) {
-        console.error('[HANDOFF] self delete: ' + e.message);
-      }
-      process.exit(0);
-    }, 5000);
+    if (currentUrl && currentUrl !== oldUrl) {
+      clearInterval(watch);
+      selfDelete('url moved. New jobs refused.');
+    }
   }, 10000);
 }
 
@@ -381,15 +432,17 @@ app.listen(PORT, async () => {
   }
 
   const rawMyPat = await redis.get('current_active_pat');
-  const myPat = (typeof rawMyPat === 'string' ? rawMyPat : '').trim();
-  if (!myPat) {
+  let pat = (typeof rawMyPat === 'string' ? rawMyPat : '').trim();
+  if (!pat) {
     const list = await readPatList();
-    if (list[0]) await redis.set('current_active_pat', list[0]);
+    if (list[0]) {
+      pat = list[0];
+      await redis.set('current_active_pat', pat);
+    }
   }
+  bootPat = pat;
 
   startDeadman(redis);
-  setTimeout(runHandoff, SHIFT_DURATION_MS);
-  console.log(`[MACHINE] handoff in ${Math.round(SHIFT_DURATION_MS / 60000)} minutes`);
 
   await ensureReady();
   startTunnel();
